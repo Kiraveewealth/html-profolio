@@ -4,6 +4,11 @@
 # Encoding detection for large files
 chardet>=5.2.0
 
+# Drag-and-Drop Support (Required for DnD features)
+# If this package is missing, drag-and-drop will be disabled automatically,
+# but the rest of the application will function normally.
+tkinterdnd2>=0.4.2
+
 # Testing (optional)
 pytest>=8.3.0
 pytest-cov>=5.0.0
