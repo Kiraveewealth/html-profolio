@@ -437,8 +437,39 @@ class DragDropArea(ttk.LabelFrame):
     A drag-and-drop area for loading files.
     
     This widget provides a visual area where users can drag
-    and drop files for processing.
+    and drop files for processing. Uses tkinterdnd2 for native
+    drag-and-drop support, with graceful fallback if unavailable.
+    
+    Attributes:
+        dnd_enabled: True if tkinterdnd2 is available and DnD is enabled.
+        on_drop_callback: Callback function for file drops.
     """
+    
+    # Class-level flag to track if tkinterdnd2 is available
+    _dnd_available: bool = False
+    _TkinterDnD = None
+    _DND_FILES = None
+    
+    @classmethod
+    def _check_dnd_support(cls) -> bool:
+        """
+        Check if tkinterdnd2 is available.
+        
+        Returns:
+            True if tkinterdnd2 is installed and importable, False otherwise.
+        """
+        if cls._dnd_available:
+            return True
+        
+        try:
+            from tkinterdnd2 import TkinterDnD, DND_FILES
+            cls._TkinterDnD = TkinterDnD
+            cls._DND_FILES = DND_FILES
+            cls._dnd_available = True
+            return True
+        except ImportError:
+            cls._dnd_available = False
+            return False
     
     def __init__(self, parent, on_drop: Optional[Callable[[str], None]] = None, **kwargs):
         """
@@ -453,6 +484,7 @@ class DragDropArea(ttk.LabelFrame):
         
         self.on_drop_callback = on_drop
         self.dragged_files: list[str] = []
+        self.dnd_enabled: bool = False
         
         # Create content frame
         content_frame = ttk.Frame(self)
@@ -466,10 +498,10 @@ class DragDropArea(ttk.LabelFrame):
         )
         self.icon_label.pack(pady=(10, 5))
         
-        # Instruction label
+        # Instruction label - will be updated based on DnD availability
         self.instruction_label = ttk.Label(
             content_frame,
-            text="Drop TXT or CSV files here\nor use the Open buttons below",
+            text="",
             justify=tk.CENTER
         )
         self.instruction_label.pack(pady=(5, 10))
@@ -482,51 +514,121 @@ class DragDropArea(ttk.LabelFrame):
         )
         self.status_label.pack()
         
-        # Configure for drag and drop (placeholder - full implementation in next stage)
+        # Set up drag and drop with fallback
         self._setup_drag_drop()
     
     def _setup_drag_drop(self) -> None:
-        """Set up drag and drop bindings."""
-        # Bind drag events
-        self.bind('<DragEnter>', self._on_drag_enter)
-        self.bind('<DragLeave>', self._on_drag_leave)
-        self.bind('<Drop>', self._on_drop)
-        
-        # Also bind child widgets
-        for child in self.winfo_children():
-            child.bind('<DragEnter>', self._on_drag_enter)
-            child.bind('<DragLeave>', self._on_drag_leave)
-            child.bind('<Drop>', self._on_drop)
-    
-    def _on_drag_enter(self, event) -> None:
-        """Handle drag enter event."""
-        self.configure(style='DragDropArea.Highlight.TLabelframe')
-        self.instruction_label.config(text="Release to load files!")
-    
-    def _on_drag_leave(self, event) -> None:
-        """Handle drag leave event."""
-        self.configure(style='DragDropArea.TLabelframe')
-        self.instruction_label.config(text="Drop TXT or CSV files here\nor use the Open buttons below")
-    
-    def _on_drop(self, event) -> None:
         """
-        Handle drop event.
+        Set up drag and drop bindings.
+        
+        Attempts to use tkinterdnd2 for native drag-and-drop.
+        If unavailable, displays a message and disables DnD functionality
+        while keeping the visual component for user information.
+        """
+        # Check for tkinterdnd2 support
+        if DragDropArea._check_dnd_support():
+            try:
+                from tkinterdnd2 import DND_FILES
+                
+                # Register this widget as a drop target
+                self.drop_target_register(DND_FILES)
+                
+                # Bind drop event
+                self.dnd('<<Drop>>', self._on_drop_tkinterdnd2)
+                self.dnd('<<DragEnter>>', self._on_drag_enter_tkinterdnd2)
+                self.dnd('<<DragLeave>>', self._on_drag_leave_tkinterdnd2)
+                
+                self.dnd_enabled = True
+                self.instruction_label.config(
+                    text="Drop TXT or CSV files here\nor use the Open buttons below"
+                )
+                return
+            except Exception:
+                # If registration fails, fall back to disabled mode
+                pass
+        
+        # Fallback: tkinterdnd2 not available
+        self.dnd_enabled = False
+        self.instruction_label.config(
+            text="Drag & Drop unavailable\n(Please install tkinterdnd2)\n\nUse the Open buttons below"
+        )
+        self.status_label.config(text="Drag & Drop disabled - feature unavailable")
+    
+    def _on_drag_enter_tkinterdnd2(self, event) -> str:
+        """
+        Handle drag enter event from tkinterdnd2.
         
         Args:
-            event: Drop event with file data.
+            event: Drag enter event.
+            
+        Returns:
+            Event handling status for tkinterdnd2.
         """
-        # Parse dropped files (Tkinter-specific handling)
-        files = event.data.strip('{}').split('" "')
-        files = [f.strip('{}') for f in files]
+        self.configure(style='DragDropArea.Highlight.TLabelframe')
+        self.instruction_label.config(text="Release to load files!")
+        return event.action
+    
+    def _on_drag_leave_tkinterdnd2(self, event) -> str:
+        """
+        Handle drag leave event from tkinterdnd2.
+        
+        Args:
+            event: Drag leave event.
+            
+        Returns:
+            Event handling status for tkinterdnd2.
+        """
+        self.configure(style='DragDropArea.TLabelframe')
+        self.instruction_label.config(
+            text="Drop TXT or CSV files here\nor use the Open buttons below"
+        )
+        return event.action
+    
+    def _on_drop_tkinterdnd2(self, event) -> str:
+        """
+        Handle drop event from tkinterdnd2.
+        
+        Args:
+            event: Drop event containing file paths.
+            
+        Returns:
+            Event handling status for tkinterdnd2.
+        """
+        # Reset style
+        self.configure(style='DragDropArea.TLabelframe')
+        
+        # Parse dropped files from tkinterdnd2 format
+        # tkinterdnd2 returns files separated by spaces, with special formatting
+        files_data = event.data
+        
+        # Handle different formats
+        if files_data.startswith('{') and files_data.endswith('}'):
+            # Single file with braces
+            filepath = files_data[1:-1]
+        else:
+            # Multiple files or unbraced
+            filepath = files_data.split()[0] if files_data else ""
         
         valid_files = []
-        for filepath in files:
-            if os.path.isfile(filepath) and filepath.lower().endswith(('.txt', '.csv')):
+        if filepath and os.path.isfile(filepath):
+            if filepath.lower().endswith(('.txt', '.csv')):
                 valid_files.append(filepath)
         
         if valid_files and self.on_drop_callback:
-            self.on_drop_callback(valid_files[0])  # Handle first file
+            self.on_drop_callback(valid_files[0])
             self.status_label.config(text=f"Loaded: {os.path.basename(valid_files[0])}")
+            self.instruction_label.config(
+                text="Drop TXT or CSV files here\nor use the Open buttons below"
+            )
+        elif filepath:
+            # Invalid file type
+            ext = os.path.splitext(filepath)[1].lower()
+            self.status_label.config(text=f"Unsupported file type: {ext}")
+            self.instruction_label.config(
+                text="Only TXT and CSV files accepted\nUse the Open buttons below"
+            )
+        
+        return event.action
     
     def set_status(self, status: str) -> None:
         """
