@@ -1,0 +1,21 @@
+# Email Cleaner Pro - Dependencies
+# Python 3.12+ compatible packages
+
+# Encoding detection for large files
+chardet>=5.2.0
+
+# Testing (optional)
+pytest>=8.3.0
+pytest-cov>=5.0.0
+
+# Type checking (optional, for development)
+mypy>=1.13.0
+
+# Linting (optional, for development)
+flake8>=7.1.0
+black>=24.10.0
+
+# Packaging - PyInstaller for building standalone executable
+pyinstaller>=6.11.0
+
+# Note: tkinter is included with Python standard library and does not need to be installed separately
